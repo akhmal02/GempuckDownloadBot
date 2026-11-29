@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+venv
+data
+tmp
+tests
+__pycache__
+*.pyc
+*.db
+.env
+*cookies*.txt
+.pytest_cache
+run.bat

@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: media-saver-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: MAX_CONCURRENT_JOBS
+        value: "1"
+      - key: LOG_LEVEL
+        value: "INFO"

@@ -1,0 +1,11 @@
+services:
+  media-saver-bot:
+    build: .
+    container_name: media-saver-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
