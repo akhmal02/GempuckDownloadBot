@@ -128,19 +128,10 @@ def build_settings_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
 
 def render_welcome_message(settings: UserSettings) -> str:
     return (
-        "<b>⬇️ Media Saver Bot — All-in-One Downloader</b>\n\n"
-        "Paste any link to download <b>HD videos, Reels, photos, carousels, or MP3 audio</b> from:\n"
-        "• 🔴 <b>YouTube</b> &amp; Shorts\n"
-        "• 🎵 <b>TikTok</b> (videos &amp; photo slideshows)\n"
-        "• 🔵 <b>Facebook</b> &amp; FB Reels / photos\n"
-        "• 🟣 <b>Instagram</b> Reels, videos &amp; photo posts\n"
-        "• ✖️ <b>Twitter / X</b> videos, GIFs &amp; photos\n"
-        "• ✈️ <b>Telegram</b> public post links (<code>t.me/channel/123</code>) or forward any media here!\n\n"
-        f"<b>Current settings:</b>\n"
-        f"• Download Mode: <code>{escape(DOWNLOAD_MODE_LABELS[settings.download_mode])}</code>\n"
-        f"• Delivery: <code>{escape(DELIVERY_MODE_LABELS[settings.delivery_mode])}</code>\n\n"
-        "💡 <i>Pro tip: Switch Delivery to <b>File (Zero Compression)</b> in /settings if you want to "
-        "forward downloaded videos directly into your Social HD Bot!</i>"
+        "<b>⬇️ Gempuck Download Bot</b>\n\n"
+        "Download HD videos, photos &amp; MP3 from <b>YouTube, TikTok, Facebook, Instagram, X &amp; Telegram</b>.\n\n"
+        "1️⃣ Paste any link here (or forward a Telegram photo/video).\n"
+        "2️⃣ Wait a few seconds and save it!"
     )
 
 
