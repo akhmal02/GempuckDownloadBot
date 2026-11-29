@@ -63,7 +63,7 @@ def test_parse_fxtwitter_payload_photos_and_videos():
 
 
 def test_friendly_ytdlp_errors():
-    assert "verification" in _friendly_ytdlp_error(
+    assert "login" in _friendly_ytdlp_error(
         "ERROR: Sign in to confirm you're not a bot", SourcePlatform.YOUTUBE
     ).lower()
     assert "private" in _friendly_ytdlp_error(

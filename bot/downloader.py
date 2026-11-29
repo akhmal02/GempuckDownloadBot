@@ -16,7 +16,12 @@ import httpx
 from PIL import Image
 
 from bot.binaries import MediaBinaries
-from bot.platforms import ParsedLink, SourcePlatform
+from bot.instagram_extractor import (
+    InstagramExtractError,
+    fetch_instagram_public_embed,
+    resolve_share_redirect,
+)
+from bot.platforms import ParsedLink, SourcePlatform, classify_url
 from bot.telegram_extractor import TelegramExtractError, fetch_telegram_public_media
 
 logger = logging.getLogger(__name__)
@@ -295,24 +300,30 @@ def _friendly_ytdlp_error(stderr: str, platform: SourcePlatform) -> str:
     lower = stderr.lower()
     if "sign in to confirm" in lower or "confirm you're not a bot" in lower or "confirm you’re not a bot" in lower:
         return (
-            "YouTube requested account verification on this cloud server IP.\n"
-            "💡 Fix: Add optional Netscape cookies in COOKIES_TXT_B64 (see README), "
-            "or try another link."
+            "YouTube asked for login on this free server IP. "
+            "Try another link or add YouTube cookies in Render settings."
         )
-    if "login required" in lower or "registered users" in lower or "private" in lower:
+    if (
+        "empty media response" in lower
+        or "rate-limit" in lower
+        or "login required" in lower
+        or "registered users" in lower
+        or "private" in lower
+        or "not available" in lower
+    ):
         return (
-            f"This {platform.value.title()} post requires login or is private.\n"
-            "Only public posts can be downloaded without cookies."
+            f"{platform.value.title()} blocked this link without login (or the post is private). "
+            "Make sure it's public, try another link, or add cookies in Render settings."
         )
     if "is_live" in lower or "live event" in lower:
-        return "Livestreams cannot be downloaded. Wait until the stream finishes and try again."
+        return "Livestreams cannot be downloaded. Wait until the live ends and try again."
     if "file is larger than max-filesize" in lower:
-        return "This video is larger than Telegram's 50 MB Bot API upload limit."
+        return "This video is bigger than Telegram's 50 MB limit."
     first_err = next(
         (ln.replace("ERROR:", "").strip() for ln in stderr.splitlines() if "ERROR:" in ln),
         stderr.strip()[:220],
     )
-    return first_err or "Could not extract media from this link."
+    return first_err or "Could not download from this link."
 
 
 async def _download_via_ytdlp(
@@ -559,6 +570,13 @@ async def download_media(
     cookies_path: Path | None = None,
 ) -> DownloadBundle:
     """Download video, audio, or photo(s) from any supported platform cleanly."""
+    # Resolve Instagram / Facebook /share/ redirect links safely before extraction
+    if link.platform in (SourcePlatform.INSTAGRAM, SourcePlatform.FACEBOOK):
+        resolved_url = await resolve_share_redirect(link.url)
+        resolved_link = classify_url(resolved_url)
+        if resolved_link is not None and resolved_link.platform == link.platform:
+            link = resolved_link
+
     if link.platform == SourcePlatform.TELEGRAM:
         if quality == DownloadQuality.AUDIO_MP3:
             raise DownloadError("Audio-only extraction isn't needed for Telegram links — download the file directly.")
@@ -635,6 +653,32 @@ async def download_media(
         )
     except DownloadError as gallery_err:
         logger.debug("gallery-dl fallback failed: %s", gallery_err)
+
+    if link.platform == SourcePlatform.INSTAGRAM:
+        try:
+            ig_dir = out_dir / "ig_embed"
+            ig_dir.mkdir(parents=True, exist_ok=True)
+            title, raw_files = await fetch_instagram_public_embed(
+                url=link.url,
+                out_dir=ig_dir,
+                max_file_bytes=max_upload_bytes,
+                timeout_seconds=min(45, timeout_seconds),
+            )
+            items = [
+                await _build_media_item(path, kind, binaries, out_dir, idx)
+                for idx, (path, kind) in enumerate(raw_files, start=1)
+            ]
+            return DownloadBundle(
+                platform=SourcePlatform.INSTAGRAM,
+                title=title,
+                author=None,
+                source_url=link.url,
+                items=items,
+                extractor_used="instagram-embed",
+            )
+        except InstagramExtractError as ig_err:
+            logger.info("Instagram embed fallback failed: %s", ig_err)
+            raise DownloadError(str(ig_err)) from ig_err
 
     if link.platform == SourcePlatform.TWITTER:
         try:

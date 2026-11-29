@@ -512,6 +512,12 @@ async def _execute_download(
         async with runtime.semaphore:
             runtime.active_count += 1
             try:
+                logger.info(
+                    "Starting download [%s] quality=%s url=%s",
+                    pending.link.platform.value,
+                    quality.value,
+                    pending.link.url,
+                )
                 with tempfile.TemporaryDirectory(prefix="media_saver_") as tmp_dir_str:
                     tmp_dir = Path(tmp_dir_str)
                     cookies_path = runtime.config.materialize_cookies(tmp_dir)
@@ -526,6 +532,12 @@ async def _execute_download(
                         cookies_path=cookies_path,
                     )
 
+                    logger.info(
+                        "Downloaded %d item(s) via %s for %s",
+                        len(bundle.items),
+                        bundle.extractor_used,
+                        pending.link.platform.value,
+                    )
                     await _safe_edit(
                         status_message,
                         f"⬆️ Uploading {len(bundle.items)} item(s) to Telegram...",
@@ -542,6 +554,7 @@ async def _execute_download(
             finally:
                 runtime.active_count = max(0, runtime.active_count - 1)
     except DownloadError as exc:
+        logger.warning("DownloadError [%s] %s -> %s", pending.link.platform.value, pending.link.url, exc)
         markup = None
         if exc.offer_audio_fallback:
             markup = InlineKeyboardMarkup(
@@ -549,7 +562,7 @@ async def _execute_download(
             )
         await _safe_edit(
             status_message,
-            f"❌ <b>Download failed</b>\n<code>{escape(str(exc)[:350])}</code>",
+            f"❌ <b>Couldn't download</b>\n{escape(str(exc)[:350])}",
             reply_markup=markup,
         )
     except BadRequest as exc:
