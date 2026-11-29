@@ -23,6 +23,7 @@ from bot.instagram_extractor import (
 )
 from bot.platforms import ParsedLink, SourcePlatform, classify_url
 from bot.telegram_extractor import TelegramExtractError, fetch_telegram_public_media
+from bot.threads_extractor import ThreadsExtractError, fetch_threads_media
 
 logger = logging.getLogger(__name__)
 
@@ -599,6 +600,39 @@ async def download_media(
         resolved_link = classify_url(resolved_url)
         if resolved_link is not None and resolved_link.platform == link.platform:
             link = resolved_link
+
+    if link.platform == SourcePlatform.THREADS:
+        max_h: int | None = None
+        if quality == DownloadQuality.HD_720:
+            max_h = 720
+        elif quality == DownloadQuality.SD_480:
+            max_h = 480
+        try:
+            th_dir = out_dir / "threads"
+            th_dir.mkdir(parents=True, exist_ok=True)
+            title, author, raw_files = await fetch_threads_media(
+                url=link.url,
+                out_dir=th_dir,
+                max_file_bytes=max_upload_bytes,
+                max_height=max_h,
+                extract_mp3=(quality == DownloadQuality.AUDIO_MP3),
+                ffmpeg_path=binaries.ffmpeg_path,
+                timeout_seconds=min(60, timeout_seconds),
+            )
+        except ThreadsExtractError as exc:
+            raise DownloadError(str(exc)) from exc
+        items = [
+            await _build_media_item(path, kind, binaries, out_dir, idx)
+            for idx, (path, kind) in enumerate(raw_files, start=1)
+        ]
+        return DownloadBundle(
+            platform=SourcePlatform.THREADS,
+            title=title,
+            author=author,
+            source_url=link.url,
+            items=items,
+            extractor_used="threads-json",
+        )
 
     if link.platform == SourcePlatform.TELEGRAM:
         if quality == DownloadQuality.AUDIO_MP3:

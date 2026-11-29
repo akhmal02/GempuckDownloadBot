@@ -20,6 +20,8 @@ from bot.platforms import SourcePlatform, classify_url, extract_supported_link
         ("https://fb.watch/abc123XYZ/", SourcePlatform.FACEBOOK),
         ("https://www.instagram.com/reel/C123456789/", SourcePlatform.INSTAGRAM),
         ("https://www.instagram.com/p/C987654321/", SourcePlatform.INSTAGRAM),
+        ("https://www.threads.com/@natgeo/post/DgTQrtTnUbY", SourcePlatform.THREADS),
+        ("https://www.threads.net/@user/post/AbCdEf12345", SourcePlatform.THREADS),
         ("https://x.com/user/status/1234567890123456789", SourcePlatform.TWITTER),
         ("https://twitter.com/user/status/1234567890123456789", SourcePlatform.TWITTER),
         ("https://t.me/durov/42", SourcePlatform.TELEGRAM),

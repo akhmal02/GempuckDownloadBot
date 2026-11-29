@@ -6,6 +6,7 @@ import pytest
 
 from bot.telegram_extractor import (
     TelegramExtractError,
+    parse_private_telegram_link,
     parse_telegram_embed_html,
     parse_telegram_link,
 )
@@ -18,6 +19,21 @@ def test_parse_public_telegram_links():
 
     spec2 = parse_telegram_link("https://t.me/s/my_channel/999?single")
     assert (spec2.channel, spec2.message_id) == ("my_channel", 999)
+
+
+def test_parse_private_telegram_group_links():
+    priv1 = parse_private_telegram_link("https://t.me/c/1234567890/42")
+    assert priv1 is not None
+    assert priv1.chat_id == -1001234567890
+    assert priv1.message_id == 42
+
+    # Topics-enabled private group link (chat_id/topic_id/message_id)
+    priv2 = parse_private_telegram_link("https://t.me/c/987654321/5/88?thread=5")
+    assert priv2 is not None
+    assert priv2.chat_id == -100987654321
+    assert priv2.message_id == 88
+
+    assert parse_private_telegram_link("https://t.me/public_channel/42") is None
 
 
 def test_private_telegram_link_gives_clear_error():

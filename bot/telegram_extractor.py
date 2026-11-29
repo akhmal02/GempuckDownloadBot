@@ -18,7 +18,7 @@ _TG_LINK_RE = re.compile(
     re.IGNORECASE,
 )
 _TG_PRIVATE_RE = re.compile(
-    r"^https?://(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/c/\d+/\d+",
+    r"^https?://(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/c/(?P<chat_id>\d+)/(?:(?P<topic_id>\d+)/)?(?P<msg_id>\d+)(?:[/?#].*)?$",
     re.IGNORECASE,
 )
 
@@ -76,18 +76,39 @@ class TelegramEmbedParseResult:
     media_too_big_hint: bool
 
 
+@dataclass(frozen=True)
+class TelegramPrivatePostSpec:
+    internal_chat_id: int
+    message_id: int
+
+    @property
+    def chat_id(self) -> int:
+        return int(f"-100{self.internal_chat_id}")
+
+
+def parse_private_telegram_link(url: str) -> TelegramPrivatePostSpec | None:
+    """Parse private group/channel links like https://t.me/c/1234567890/42 or .../topic/42."""
+    match = _TG_PRIVATE_RE.match(url.strip())
+    if not match:
+        return None
+    return TelegramPrivatePostSpec(
+        internal_chat_id=int(match.group("chat_id")),
+        message_id=int(match.group("msg_id")),
+    )
+
+
 def parse_telegram_link(url: str) -> TelegramPostSpec:
     cleaned = url.strip()
     if _TG_PRIVATE_RE.match(cleaned):
         raise TelegramExtractError(
-            "Private Telegram channel links (t.me/c/...) cannot be downloaded via link.\n"
-            "💡 Tip: Forward an unrestricted message directly to this bot to save it!"
+            "Private Telegram group/channel links (t.me/c/...) require adding this bot to that group.\n"
+            "Add me to the group and paste the link again, or forward the photo/video directly to me!"
         )
     match = _TG_LINK_RE.match(cleaned)
     if not match:
         raise TelegramExtractError(
             "Invalid Telegram post link. Send a public post link like https://t.me/channel_name/123 "
-            "or forward the photo/video directly to me."
+            "or a private group link (after adding me to that group)."
         )
     return TelegramPostSpec(channel=match.group("channel"), message_id=int(match.group("msg_id")))
 

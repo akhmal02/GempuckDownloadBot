@@ -13,6 +13,7 @@ class SourcePlatform(str, Enum):
     TIKTOK = "tiktok"
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    THREADS = "threads"
     TWITTER = "twitter"
     TELEGRAM = "telegram"
 
@@ -22,6 +23,7 @@ PLATFORM_LABELS: dict[SourcePlatform, tuple[str, str]] = {
     SourcePlatform.TIKTOK: ("🎵", "TikTok"),
     SourcePlatform.FACEBOOK: ("🔵", "Facebook"),
     SourcePlatform.INSTAGRAM: ("🟣", "Instagram"),
+    SourcePlatform.THREADS: ("🧵", "Threads"),
     SourcePlatform.TWITTER: ("✖️", "Twitter / X"),
     SourcePlatform.TELEGRAM: ("✈️", "Telegram"),
 }
@@ -46,6 +48,10 @@ _DOMAIN_MAP: dict[SourcePlatform, tuple[str, ...]] = {
     SourcePlatform.INSTAGRAM: (
         "instagram.com",
         "instagr.am",
+    ),
+    SourcePlatform.THREADS: (
+        "threads.com",
+        "threads.net",
     ),
     SourcePlatform.TWITTER: (
         "x.com",

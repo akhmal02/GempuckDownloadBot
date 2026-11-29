@@ -49,6 +49,10 @@ from bot.storage import (
     SettingsStore,
     UserSettings,
 )
+from bot.telegram_extractor import (
+    TelegramPrivatePostSpec,
+    parse_private_telegram_link,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -130,10 +134,11 @@ def build_settings_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
 def render_welcome_message(settings: UserSettings) -> str:
     return (
         "<b>⬇️ Gempuck Download Bot</b>\n\n"
-        "Download videos, photos &amp; MP3 from <b>YouTube, TikTok, Facebook, Instagram, X &amp; Telegram</b>.\n\n"
+        "Download videos, photos &amp; MP3 from <b>YouTube, TikTok, Facebook, Instagram, Threads, X &amp; Telegram</b>.\n\n"
         "1️⃣ Paste any link (or forward a Telegram photo/video).\n"
         "2️⃣ Pick your resolution (<b>1080p / 720p / 480p / MP3</b>).\n"
-        "3️⃣ Save it to your phone!"
+        "3️⃣ Save it to your phone!\n\n"
+        "🔒 <i>Private Telegram group link? Add this bot to that group first, then paste the link here.</i>"
     )
 
 
@@ -236,16 +241,28 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if extract_any_url(message.text):
             await message.reply_text(
                 "❌ Unsupported website.\n"
-                "I support links from <b>YouTube, TikTok, Facebook, Instagram, Twitter/X,</b> "
-                "and <b>public Telegram posts</b> (<code>t.me/channel/123</code>).",
+                "Supported: <b>YouTube, TikTok, Facebook, Instagram, Threads, Twitter/X,</b> "
+                "and <b>Telegram</b> links.",
                 parse_mode=ParseMode.HTML,
             )
         else:
             await message.reply_text(
-                "📎 Paste any link from YouTube, TikTok, Facebook, Instagram, Twitter/X, or Telegram "
-                "— or forward a Telegram photo/video here to save it as an uncompressed file!"
+                "📎 Paste any link from YouTube, TikTok, Facebook, Instagram, Threads, Twitter/X, or Telegram "
+                "— or forward a Telegram photo/video here!"
             )
         return
+
+    # Handle private Telegram group/channel links (t.me/c/<id>/<msg_id>) via official Bot API copy_message
+    if link.platform == SourcePlatform.TELEGRAM:
+        private_spec = parse_private_telegram_link(link.url)
+        if private_spec is not None:
+            await _handle_private_telegram_link(
+                context=context,
+                message=message,
+                user_id=user.id,
+                spec=private_spec,
+            )
+            return
 
     settings = runtime.settings_store.get(user.id)
     pending = runtime.pending_store.create(
@@ -481,6 +498,61 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             delivery_mode=settings.delivery_mode,
             status_message=status_msg,
         )
+
+
+async def _handle_private_telegram_link(
+    *,
+    context: ContextTypes.DEFAULT_TYPE,
+    message,
+    user_id: int,
+    spec: TelegramPrivatePostSpec,
+) -> None:
+    """Copy a message from a private Telegram group/channel ONLY if both the bot and user are members."""
+    status = await message.reply_text(
+        "⏳ Checking private Telegram group access...",
+        reply_to_message_id=message.message_id,
+    )
+    try:
+        member = await context.bot.get_chat_member(chat_id=spec.chat_id, user_id=user_id)
+    except TelegramError as exc:
+        logger.info("Private Telegram group lookup denied for chat=%s: %s", spec.chat_id, exc)
+        await _safe_edit(
+            status,
+            "🔒 <b>Can't open this private group yet</b>\n\n"
+            "Telegram only lets a bot fetch from a private group if the bot is a member of it.\n"
+            "• <b>Option 1:</b> Add this bot to that private group, then paste the link again.\n"
+            "• <b>Option 2:</b> Forward the photo/video directly to me here!",
+        )
+        return
+
+    if member.status not in {"creator", "administrator", "member", "restricted"}:
+        await _safe_edit(status, "🔒 You must be a member of that private group to fetch messages from it.")
+        return
+
+    try:
+        await context.bot.copy_message(
+            chat_id=message.chat_id,
+            from_chat_id=spec.chat_id,
+            message_id=spec.message_id,
+            reply_to_message_id=message.message_id,
+        )
+        await _safe_delete(status)
+    except BadRequest as exc:
+        low = str(exc).lower()
+        logger.warning("copy_message failed chat=%s msg=%s: %s", spec.chat_id, spec.message_id, exc)
+        if "protected" in low or "restrict" in low or "can't be copied" in low or "can't be forwarded" in low:
+            await _safe_edit(
+                status,
+                "🔒 That private group has <b>Restrict Saving Content</b> turned ON, "
+                "so Telegram blocks bots from copying or downloading it.",
+            )
+        elif "not found" in low:
+            await _safe_edit(status, "❌ Message not found (or deleted) in that private group.")
+        else:
+            await _safe_edit(status, f"❌ Couldn't copy from private group: <code>{escape(str(exc)[:200])}</code>")
+    except TelegramError as exc:
+        logger.warning("Private Telegram copy error: %s", exc)
+        await _safe_edit(status, f"❌ Telegram error: <code>{escape(str(exc)[:200])}</code>")
 
 
 async def _safe_edit(message, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> None:
