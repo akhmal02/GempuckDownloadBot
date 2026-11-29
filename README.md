@@ -13,10 +13,10 @@ An all-in-one Telegram bot that downloads **HD videos, Reels, photos, carousels,
 
 ## Free 1-Click Deploy on Render (\$0/month, No Credit Card)
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/akhmal02/media-saver-bot)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/akhmal02/GempuckDownloadBot)
 
 1. Create a **new** bot token with [@BotFather](https://t.me/BotFather) → `/newbot` *(each Telegram bot needs its own token!)*.
-2. Click **Deploy to Render** above, connect `akhmal02/media-saver-bot`, and paste your new `TELEGRAM_BOT_TOKEN`.
+2. Click **Deploy to Render** above, connect `akhmal02/GempuckDownloadBot`, and paste your new `TELEGRAM_BOT_TOKEN`.
 3. Click **Apply** — Render builds the Docker container with `ffmpeg`, `deno`, `yt-dlp[default]`, and `gallery-dl`.
 4. To keep the free tier awake 24/7, add `https://<your-render-url>.onrender.com/health` to a free pinger like UptimeRobot or cron-job.org every 10 minutes.
 
@@ -34,8 +34,8 @@ An all-in-one Telegram bot that downloads **HD videos, Reels, photos, carousels,
 
 ### Docker
 ```bash
-git clone https://github.com/akhmal02/media-saver-bot.git
-cd media-saver-bot
+git clone https://github.com/akhmal02/GempuckDownloadBot.git
+cd GempuckDownloadBot
 cp .env.example .env
 # Paste TELEGRAM_BOT_TOKEN in .env
 docker compose up -d --build

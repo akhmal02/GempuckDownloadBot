@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: media-saver-bot
+    name: gempuck-download-bot
     runtime: docker
     plan: free
     healthCheckPath: /health
