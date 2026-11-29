@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import re
@@ -44,9 +45,13 @@ class ThreadsExtractError(RuntimeError):
 @dataclass(frozen=True)
 class ThreadsAsset:
     kind: str  # "video" | "photo"
-    url: str
+    urls: tuple[str, ...]  # Ordered fallback CDN URLs for this single item
     width: int = 0
     height: int = 0
+
+    @property
+    def url(self) -> str:
+        return self.urls[0]
 
 
 @dataclass(frozen=True)
@@ -78,46 +83,80 @@ def _is_allowed_threads_cdn(url: str) -> bool:
     return any(host == suffix or host.endswith(f".{suffix}") for suffix in _ALLOWED_THREADS_CDN_SUFFIXES)
 
 
-def _pick_best_video(versions: list[dict], max_height: int | None) -> ThreadsAsset | None:
-    candidates: list[ThreadsAsset] = []
+def _is_profile_avatar_url(url: str) -> bool:
+    low = url.lower()
+    return (
+        "profile_pic" in low
+        or "yw5vbnltb3vz" in low  # base64("anonymous...")
+        or "/t51.89012-19/" in low
+        or "/t51.2885-19/" in low
+    )
+
+
+def _pick_video_asset(versions: list[dict], max_height: int | None) -> ThreadsAsset | None:
+    candidates: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
     for item in versions:
         if not isinstance(item, dict):
             continue
-        url = str(item.get("url") or "").strip()
-        if not url or not _is_allowed_threads_cdn(url):
+        url = html.unescape(str(item.get("url") or "")).strip()
+        if not url or url in seen or not _is_allowed_threads_cdn(url):
             continue
+        seen.add(url)
         w = int(item.get("width") or 0)
         h = int(item.get("height") or 0)
-        candidates.append(ThreadsAsset(kind="video", url=url, width=w, height=h))
+        candidates.append((w, h, url))
 
     if not candidates:
         return None
 
+    # Sort descending by pixel area so highest quality is primary and lower ones act as CDN fallbacks
+    candidates.sort(key=lambda c: (c[0] * c[1], c[1]), reverse=True)
+
+    ordered = candidates
     if max_height is not None:
-        fitting = [c for c in candidates if c.height > 0 and min(c.width or c.height, c.height) <= max_height]
+        fitting = [c for c in candidates if c[1] > 0 and min(c[0] or c[1], c[1]) <= max_height]
         if fitting:
-            return max(fitting, key=lambda c: (c.width * c.height, c.height))
+            others = [c for c in candidates if c not in fitting]
+            ordered = fitting + others
 
-    return max(candidates, key=lambda c: (c.width * c.height, c.height))
+    top_w, top_h, _ = ordered[0]
+    return ThreadsAsset(
+        kind="video",
+        urls=tuple(c[2] for c in ordered[:4]),
+        width=top_w,
+        height=top_h,
+    )
 
 
-def _pick_best_photo(image_versions2: dict | None) -> ThreadsAsset | None:
+def _pick_photo_asset(image_versions2: dict | None) -> ThreadsAsset | None:
     if not isinstance(image_versions2, dict):
         return None
     raw_cands = image_versions2.get("candidates") or []
-    candidates: list[ThreadsAsset] = []
+    candidates: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
     for item in raw_cands:
         if not isinstance(item, dict):
             continue
-        url = str(item.get("url") or "").strip()
-        if not url or not _is_allowed_threads_cdn(url):
+        url = html.unescape(str(item.get("url") or "")).strip()
+        if not url or url in seen or not _is_allowed_threads_cdn(url) or _is_profile_avatar_url(url):
             continue
+        seen.add(url)
         w = int(item.get("width") or 0)
         h = int(item.get("height") or 0)
-        candidates.append(ThreadsAsset(kind="photo", url=url, width=w, height=h))
+        candidates.append((w, h, url))
+
     if not candidates:
         return None
-    return max(candidates, key=lambda c: (c.width * c.height, c.width))
+
+    candidates.sort(key=lambda c: (c[0] * c[1], c[0]), reverse=True)
+    top_w, top_h, _ = candidates[0]
+    return ThreadsAsset(
+        kind="photo",
+        urls=tuple(c[2] for c in candidates[:3]),
+        width=top_w,
+        height=top_h,
+    )
 
 
 def _extract_media_from_post_node(post: dict, max_height: int | None) -> list[ThreadsAsset]:
@@ -127,24 +166,43 @@ def _extract_media_from_post_node(post: dict, max_height: int | None) -> list[Th
         for child in carousel[:10]:
             if not isinstance(child, dict):
                 continue
-            vid = _pick_best_video(child.get("video_versions") or [], max_height)
+            vid = _pick_video_asset(child.get("video_versions") or [], max_height)
             if vid:
                 assets.append(vid)
                 continue
-            pic = _pick_best_photo(child.get("image_versions2"))
+            pic = _pick_photo_asset(child.get("image_versions2"))
             if pic:
                 assets.append(pic)
-        return assets
+        if assets:
+            return assets
 
-    vid = _pick_best_video(post.get("video_versions") or [], max_height)
+    vid = _pick_video_asset(post.get("video_versions") or [], max_height)
     if vid:
         return [vid]
 
-    pic = _pick_best_photo(post.get("image_versions2"))
+    pic = _pick_photo_asset(post.get("image_versions2"))
     if pic:
         return [pic]
 
+    # Check quoted or reposted post attached inside text_post_app_info.share_info
+    share_info = (post.get("text_post_app_info") or {}).get("share_info") or {}
+    for nested_key in ("quoted_post", "reposted_post"):
+        nested = share_info.get(nested_key)
+        if isinstance(nested, dict):
+            nested_assets = _extract_media_from_post_node(nested, max_height)
+            if nested_assets:
+                return nested_assets
+
     return []
+
+
+def _format_post_result(post: dict, shortcode: str | None, assets: list[ThreadsAsset]) -> ThreadsParseResult:
+    raw_caption = ((post.get("caption") or {}).get("text") or "").strip()
+    first_line = next((ln.strip() for ln in raw_caption.splitlines() if ln.strip()), "")
+    title = first_line[:140] if first_line else f"Threads post {shortcode or ''}".strip()
+    username = (post.get("user") or {}).get("username")
+    author = f"@{username}" if username else None
+    return ThreadsParseResult(title=title, author=author, assets=assets[:10])
 
 
 def parse_threads_html(
@@ -153,23 +211,23 @@ def parse_threads_html(
     *,
     max_height: int | None = None,
 ) -> ThreadsParseResult:
-    """Extract media assets, title, and author from Threads embedded application/json payloads."""
-    matched_posts: list[dict] = []
+    """Extract media from the target Threads post, its quoted/reposted post, or parent thread post."""
+    exact_posts: list[dict] = []
+    same_script_posts: list[dict] = []
 
-    def _walk(obj: object) -> None:
+    def _walk(obj: object, target_list: list[dict]) -> None:
         if isinstance(obj, dict):
             code = obj.get("code")
             has_media_fields = (
                 "video_versions" in obj or "image_versions2" in obj or "carousel_media" in obj
             )
             if has_media_fields and isinstance(code, str):
-                if shortcode is None or code == shortcode:
-                    matched_posts.append(obj)
+                target_list.append(obj)
             for value in obj.values():
-                _walk(value)
+                _walk(value, target_list)
         elif isinstance(obj, list):
             for entry in obj:
-                _walk(entry)
+                _walk(entry, target_list)
 
     for script_body in _JSON_SCRIPT_RE.findall(page_html):
         if "video_versions" not in script_body and "image_versions2" not in script_body:
@@ -180,34 +238,47 @@ def parse_threads_html(
             parsed = json.loads(script_body)
         except json.JSONDecodeError:
             continue
-        _walk(parsed)
 
-    for post in matched_posts:
+        found_here: list[dict] = []
+        _walk(parsed, found_here)
+        for post in found_here:
+            if shortcode is None or post.get("code") == shortcode:
+                exact_posts.append(post)
+            else:
+                same_script_posts.append(post)
+
+    # 1. Exact post (including its quoted_post / reposted_post)
+    for post in exact_posts:
         assets = _extract_media_from_post_node(post, max_height)
         if assets:
-            raw_caption = ((post.get("caption") or {}).get("text") or "").strip()
-            first_line = next((ln.strip() for ln in raw_caption.splitlines() if ln.strip()), "")
-            title = first_line[:140] if first_line else f"Threads post {shortcode or ''}".strip()
-            username = (post.get("user") or {}).get("username")
-            author = f"@{username}" if username else None
-            return ThreadsParseResult(title=title, author=author, assets=assets[:10])
+            return _format_post_result(post, shortcode, assets)
 
-    # Fallback to OpenGraph meta tags (skipping generic Threads brand icons)
+    # 2. Parent / sibling post in the exact same thread script (handles reply links to video/photo posts!)
+    for post in same_script_posts:
+        assets = _extract_media_from_post_node(post, max_height)
+        if assets:
+            return _format_post_result(post, post.get("code") or shortcode, assets)
+
+    # 3. OpenGraph fallback (strictly HTML-unescaped and skipping profile avatars)
     og_vid = _OG_VIDEO_RE.search(page_html)
-    if og_vid and _is_allowed_threads_cdn(og_vid.group(1)):
-        return ThreadsParseResult(
-            title=f"Threads post {shortcode or ''}".strip(),
-            author=None,
-            assets=[ThreadsAsset(kind="video", url=og_vid.group(1))],
-        )
+    if og_vid:
+        clean_vid = html.unescape(og_vid.group(1)).strip()
+        if _is_allowed_threads_cdn(clean_vid):
+            return ThreadsParseResult(
+                title=f"Threads post {shortcode or ''}".strip(),
+                author=None,
+                assets=[ThreadsAsset(kind="video", urls=(clean_vid,))],
+            )
 
     og_img = _OG_IMAGE_RE.search(page_html)
-    if og_img and _is_allowed_threads_cdn(og_img.group(1)):
-        return ThreadsParseResult(
-            title=f"Threads post {shortcode or ''}".strip(),
-            author=None,
-            assets=[ThreadsAsset(kind="photo", url=og_img.group(1))],
-        )
+    if og_img:
+        clean_img = html.unescape(og_img.group(1)).strip()
+        if _is_allowed_threads_cdn(clean_img) and not _is_profile_avatar_url(clean_img):
+            return ThreadsParseResult(
+                title=f"Threads post {shortcode or ''}".strip(),
+                author=None,
+                assets=[ThreadsAsset(kind="photo", urls=(clean_img,))],
+            )
 
     return ThreadsParseResult(title="Threads post", author=None, assets=[])
 
@@ -224,7 +295,7 @@ async def fetch_threads_media(
 ) -> tuple[str, str | None, list[tuple[Path, str]]]:
     """Download public video(s), photo(s), or MP3 audio from a Meta Threads post."""
     target_url = normalize_threads_url(url)
-    headers = {
+    page_headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -233,10 +304,15 @@ async def fetch_threads_media(
         "Accept-Language": "en-US,en;q=0.9",
         "Sec-Fetch-Mode": "navigate",
     }
+    media_headers = {
+        "User-Agent": page_headers["User-Agent"],
+        "Accept": "*/*",
+        "Referer": "https://www.threads.com/",
+    }
 
-    async with httpx.AsyncClient(follow_redirects=True, timeout=timeout_seconds, headers=headers) as client:
+    async with httpx.AsyncClient(follow_redirects=True, timeout=timeout_seconds) as client:
         try:
-            resp = await client.get(target_url)
+            resp = await client.get(target_url, headers=page_headers)
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise ThreadsExtractError(f"Could not open Threads post: {exc}") from exc
@@ -260,26 +336,41 @@ async def fetch_threads_media(
 
         code_tag = shortcode or "post"
         downloaded: list[tuple[Path, str]] = []
+        last_http_err: Exception | None = None
+
         for idx, asset in enumerate(assets_to_fetch, start=1):
             ext = ".mp4" if asset.kind == "video" else ".jpg"
             file_path = out_dir / f"threads_{code_tag}_{idx}{ext}"
-            total = 0
-            async with client.stream("GET", asset.url) as media_resp:
-                media_resp.raise_for_status()
-                ctype = (media_resp.headers.get("content-type") or "").lower()
-                if asset.kind == "photo":
-                    if "png" in ctype:
-                        file_path = file_path.with_suffix(".png")
-                    elif "webp" in ctype:
-                        file_path = file_path.with_suffix(".webp")
-                with file_path.open("wb") as fp:
-                    async for chunk in media_resp.aiter_bytes(chunk_size=65536):
-                        total += len(chunk)
-                        if total > max_file_bytes:
-                            raise ThreadsExtractError("Threads media exceeds Telegram's 50 MB upload limit.")
-                        fp.write(chunk)
+            fetched = False
 
-            if not file_path.is_file() or file_path.stat().st_size == 0:
+            for candidate_url in asset.urls:
+                total = 0
+                try:
+                    async with client.stream("GET", candidate_url, headers=media_headers) as media_resp:
+                        media_resp.raise_for_status()
+                        ctype = (media_resp.headers.get("content-type") or "").lower()
+                        if asset.kind == "photo":
+                            if "png" in ctype:
+                                file_path = file_path.with_suffix(".png")
+                            elif "webp" in ctype:
+                                file_path = file_path.with_suffix(".webp")
+                        with file_path.open("wb") as fp:
+                            async for chunk in media_resp.aiter_bytes(chunk_size=65536):
+                                total += len(chunk)
+                                if total > max_file_bytes:
+                                    raise ThreadsExtractError(
+                                        "Threads media exceeds Telegram's 50 MB upload limit."
+                                    )
+                                fp.write(chunk)
+                    if file_path.is_file() and file_path.stat().st_size > 0:
+                        fetched = True
+                        break
+                except httpx.HTTPError as exc:
+                    last_http_err = exc
+                    logger.warning("Threads CDN candidate failed (%s): %s", candidate_url[:80], exc)
+                    continue
+
+            if not fetched:
                 continue
 
             if extract_mp3 and asset.kind == "video" and ffmpeg_path:
@@ -316,6 +407,10 @@ async def fetch_threads_media(
                 downloaded.append((file_path, asset.kind))
 
         if not downloaded:
+            if last_http_err:
+                raise ThreadsExtractError(
+                    "Threads CDN blocked this download right now. Please try again in a moment."
+                ) from last_http_err
             raise ThreadsExtractError("Could not download media from this Threads post.")
 
         return parsed.title, parsed.author, downloaded
