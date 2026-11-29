@@ -19,18 +19,18 @@ def test_settings_store_persists(tmp_path: Path):
     db = tmp_path / "data" / "bot.db"
     store = SettingsStore(db)
     s = store.get(101)
-    assert s.download_mode == DownloadMode.AUTO_BEST
+    assert s.download_mode == DownloadMode.ASK_QUALITY
     assert s.delivery_mode == DeliveryMode.MEDIA
 
     store.save(
         UserSettings(
             user_id=101,
-            download_mode=DownloadMode.ASK_QUALITY,
+            download_mode=DownloadMode.AUTO_BEST,
             delivery_mode=DeliveryMode.DOCUMENT,
         )
     )
     reloaded = SettingsStore(db).get(101)
-    assert reloaded.download_mode == DownloadMode.ASK_QUALITY
+    assert reloaded.download_mode == DownloadMode.AUTO_BEST
     assert reloaded.delivery_mode == DeliveryMode.DOCUMENT
 
 

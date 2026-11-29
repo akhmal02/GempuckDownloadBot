@@ -23,8 +23,8 @@ class DeliveryMode(str, Enum):
 
 
 DOWNLOAD_MODE_LABELS: dict[DownloadMode, str] = {
-    DownloadMode.AUTO_BEST: "⚡ Instant Best HD",
-    DownloadMode.ASK_QUALITY: "🎛️ Ask Quality First",
+    DownloadMode.ASK_QUALITY: "🎛️ Pick Resolution",
+    DownloadMode.AUTO_BEST: "⚡ Auto Best HD",
 }
 
 DELIVERY_MODE_LABELS: dict[DeliveryMode, str] = {
@@ -36,7 +36,7 @@ DELIVERY_MODE_LABELS: dict[DeliveryMode, str] = {
 @dataclass
 class UserSettings:
     user_id: int
-    download_mode: DownloadMode = DownloadMode.AUTO_BEST
+    download_mode: DownloadMode = DownloadMode.ASK_QUALITY
     delivery_mode: DeliveryMode = DeliveryMode.MEDIA
 
 
@@ -67,7 +67,7 @@ class SettingsStore:
                 """
                 CREATE TABLE IF NOT EXISTS user_settings (
                     user_id INTEGER PRIMARY KEY,
-                    download_mode TEXT NOT NULL DEFAULT 'auto_best',
+                    download_mode TEXT NOT NULL DEFAULT 'ask_quality',
                     delivery_mode TEXT NOT NULL DEFAULT 'media',
                     updated_at INTEGER NOT NULL
                 )

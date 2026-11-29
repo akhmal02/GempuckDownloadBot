@@ -33,8 +33,11 @@ def test_format_selectors_respect_quality_and_cap():
     assert "avc1" in best_fmt
     assert "filesize<=47M" in best_fmt
 
-    compact_fmt = build_ytdlp_format_selector(DownloadQuality.COMPACT_720, cap)
-    assert "height<=720" in compact_fmt
+    hd720_fmt = build_ytdlp_format_selector(DownloadQuality.HD_720, cap)
+    assert "height<=720" in hd720_fmt
+
+    sd480_fmt = build_ytdlp_format_selector(DownloadQuality.SD_480, cap)
+    assert "height<=480" in sd480_fmt
 
     audio_fmt = build_ytdlp_format_selector(DownloadQuality.AUDIO_MP3, cap)
     assert audio_fmt == "bestaudio/best"

@@ -86,11 +86,12 @@ def build_quality_keyboard(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("🎬 Best HD", callback_data=f"dl:{token}:best"),
-                InlineKeyboardButton("📱 720p Fast", callback_data=f"dl:{token}:720p"),
+                InlineKeyboardButton("🎬 Best / 1080p", callback_data=f"dl:{token}:best"),
+                InlineKeyboardButton("📺 720p HD", callback_data=f"dl:{token}:720p"),
             ],
             [
-                InlineKeyboardButton("🎵 MP3 Audio Only", callback_data=f"dl:{token}:audio"),
+                InlineKeyboardButton("📱 480p Small", callback_data=f"dl:{token}:480p"),
+                InlineKeyboardButton("🎵 MP3 Audio", callback_data=f"dl:{token}:audio"),
             ],
         ]
     )
@@ -104,12 +105,12 @@ def build_settings_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
         [
             [
                 InlineKeyboardButton(
-                    mark(settings.download_mode == DownloadMode.AUTO_BEST, "⚡ Instant Best HD"),
-                    callback_data=f"set:dl:{DownloadMode.AUTO_BEST.value}",
+                    mark(settings.download_mode == DownloadMode.ASK_QUALITY, "🎛️ Pick Resolution"),
+                    callback_data=f"set:dl:{DownloadMode.ASK_QUALITY.value}",
                 ),
                 InlineKeyboardButton(
-                    mark(settings.download_mode == DownloadMode.ASK_QUALITY, "🎛️ Ask Quality"),
-                    callback_data=f"set:dl:{DownloadMode.ASK_QUALITY.value}",
+                    mark(settings.download_mode == DownloadMode.AUTO_BEST, "⚡ Auto Best HD"),
+                    callback_data=f"set:dl:{DownloadMode.AUTO_BEST.value}",
                 ),
             ],
             [
@@ -129,9 +130,10 @@ def build_settings_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
 def render_welcome_message(settings: UserSettings) -> str:
     return (
         "<b>⬇️ Gempuck Download Bot</b>\n\n"
-        "Download HD videos, photos &amp; MP3 from <b>YouTube, TikTok, Facebook, Instagram, X &amp; Telegram</b>.\n\n"
-        "1️⃣ Paste any link here (or forward a Telegram photo/video).\n"
-        "2️⃣ Wait a few seconds and save it!"
+        "Download videos, photos &amp; MP3 from <b>YouTube, TikTok, Facebook, Instagram, X &amp; Telegram</b>.\n\n"
+        "1️⃣ Paste any link (or forward a Telegram photo/video).\n"
+        "2️⃣ Pick your resolution (<b>1080p / 720p / 480p / MP3</b>).\n"
+        "3️⃣ Save it to your phone!"
     )
 
 
@@ -253,9 +255,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         link=link,
     )
 
-    if settings.download_mode == DownloadMode.ASK_QUALITY and link.platform != SourcePlatform.TELEGRAM:
+    if (
+        settings.download_mode == DownloadMode.ASK_QUALITY
+        and link.platform != SourcePlatform.TELEGRAM
+        and not link.prefers_gallery_first
+    ):
         await message.reply_text(
-            f"<b>{link.emoji} {escape(link.label)} link detected</b>\nChoose download format:",
+            f"<b>{link.emoji} {escape(link.label)} ready</b> — pick resolution:",
             parse_mode=ParseMode.HTML,
             reply_to_message_id=message.message_id,
             reply_markup=build_quality_keyboard(pending.token),

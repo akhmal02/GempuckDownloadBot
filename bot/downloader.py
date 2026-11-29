@@ -38,13 +38,15 @@ _TWITTER_STATUS_RE = re.compile(
 
 class DownloadQuality(str, Enum):
     BEST = "best"
-    COMPACT_720 = "720p"
+    HD_720 = "720p"
+    SD_480 = "480p"
     AUDIO_MP3 = "audio"
 
 
 QUALITY_LABELS: dict[DownloadQuality, str] = {
-    DownloadQuality.BEST: "🎬 Best HD",
-    DownloadQuality.COMPACT_720: "📱 720p Fast",
+    DownloadQuality.BEST: "🎬 Best / 1080p",
+    DownloadQuality.HD_720: "📺 720p HD",
+    DownloadQuality.SD_480: "📱 480p Small",
     DownloadQuality.AUDIO_MP3: "🎵 MP3 Audio",
 }
 
@@ -88,14 +90,23 @@ def format_size(num_bytes: int) -> str:
 
 
 def build_ytdlp_format_selector(quality: DownloadQuality, max_upload_bytes: int) -> str:
-    """Select best Android-friendly MP4/H.264 stream that fits inside Telegram's upload cap."""
+    """Select best Android-friendly MP4 stream matching chosen resolution inside Telegram's cap."""
     if quality == DownloadQuality.AUDIO_MP3:
         return "bestaudio/best"
 
     max_mb = max(10, int(max_upload_bytes // (1024 * 1024)))
     video_mb = max(8, max_mb - 2)
 
-    if quality == DownloadQuality.COMPACT_720:
+    if quality == DownloadQuality.SD_480:
+        return (
+            f"bv*[vcodec^=avc1][height<=480][filesize<={video_mb}M]+ba[acodec^=mp4a]/"
+            f"bv*[height<=480][filesize<={video_mb}M]+ba/"
+            f"b[ext=mp4][height<=480][filesize<={max_mb}M]/"
+            f"b[height<=480][filesize<={max_mb}M]/"
+            f"bv*[height<=480]+ba/b[height<=480]/b[ext=mp4]/b"
+        )
+
+    if quality == DownloadQuality.HD_720:
         return (
             f"bv*[vcodec^=avc1][height<=720][filesize<={video_mb}M]+ba[acodec^=mp4a]/"
             f"bv*[height<=720][filesize<={video_mb}M]+ba/"
@@ -108,7 +119,7 @@ def build_ytdlp_format_selector(quality: DownloadQuality, max_upload_bytes: int)
         f"bv*[vcodec^=avc1][height<=1080][filesize<={video_mb}M]+ba[acodec^=mp4a]/"
         f"bv*[height<=1080][filesize<={video_mb}M]+ba/"
         f"bv*[vcodec^=avc1][height<=720][filesize<={video_mb}M]+ba[acodec^=mp4a]/"
-        f"b[ext=mp4][filesize<={max_mb}M]/"
+        f"b[ext=mp4][height<=1080][filesize<={max_mb}M]/"
         f"b[filesize<={max_mb}M]/"
         f"bv*[height<=1080]+ba/b[ext=mp4]/b"
     )
@@ -351,7 +362,7 @@ async def _download_via_ytdlp(
         "20",
         "--retries",
         "2",
-        "--concurrent-fragment-downloads",
+        "-N",
         "2",
         "--match-filter",
         "!is_live & !is_upcoming",
@@ -378,6 +389,12 @@ async def _download_via_ytdlp(
 
     files = _classify_downloaded_files(dl_dir)
     if code != 0 or not files:
+        logger.warning(
+            "yt-dlp failed [%s] code=%s stderr=%s",
+            link.platform.value,
+            code,
+            stderr.strip()[:400],
+        )
         msg = _friendly_ytdlp_error(stderr, link.platform)
         too_big = "50 mb" in msg.lower() or "max-filesize" in stderr.lower()
         raise DownloadError(msg, offer_audio_fallback=too_big and quality != DownloadQuality.AUDIO_MP3)
@@ -446,6 +463,12 @@ async def _download_via_gallery_dl(
     code, _, stderr = await _run_subprocess(cmd, timeout_seconds=timeout_seconds)
     files = _classify_downloaded_files(dl_dir)
     if code != 0 or not files:
+        logger.warning(
+            "gallery-dl failed [%s] code=%s stderr=%s",
+            link.platform.value,
+            code,
+            stderr.strip()[:300],
+        )
         raise DownloadError(stderr.strip()[:220] or "No media extracted by gallery-dl.")
 
     items: list[MediaItem] = []
